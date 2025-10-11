@@ -1,4 +1,4 @@
-import pygame, random
+import pygame, random, sys
 
 # Initialize Pygame
 pygame.init()
@@ -12,6 +12,7 @@ FPS = 60
 # Colors
 BLACK = (0,0,0)
 GRAY = (128,128,128)
+WHITE = (255,255,255)
 COLORS = [
     (0,255,255),    # I
     (0,0,255),      # J
@@ -52,10 +53,8 @@ class Piece:
 # Create empty grid
 def create_grid(locked={}):
     grid = [[BLACK for _ in range(COLS)] for _ in range(ROWS)]
-    for y in range(ROWS):
-        for x in range(COLS):
-            if (x,y) in locked:
-                grid[y][x] = locked[(x,y)]
+    for (x,y) in locked:
+        grid[y][x] = locked[(x,y)]
     return grid
 
 # Convert piece to grid positions
@@ -70,13 +69,12 @@ def convert_shape_format(piece):
 
 # Check if position is valid
 def valid_space(piece, grid):
-    accepted = [[(x,y) for x in range(COLS) if grid[y][x] == BLACK] for y in range(ROWS)]
+    accepted = [[(x,y) for x in range(COLS) if grid[y][x]==BLACK] for y in range(ROWS)]
     accepted = [x for row in accepted for x in row]
     formatted = convert_shape_format(piece)
     for pos in formatted:
-        if pos not in accepted:
-            if pos[1] >=0:
-                return False
+        if pos not in accepted and pos[1]>=0:
+            return False
     return True
 
 # Check if player lost
@@ -107,7 +105,7 @@ def clear_rows(grid, locked):
         for key in sorted(list(locked), key=lambda k:k[1])[::-1]:
             x,y = key
             if y < ind:
-                newKey = (x,y+cleared)
+                newKey = (x, y+cleared)
                 locked[newKey] = locked.pop(key)
     return cleared
 
@@ -118,22 +116,65 @@ def draw_grid(surface, grid):
             pygame.draw.rect(surface, grid[y][x], (x*CELL_SIZE, y*CELL_SIZE, CELL_SIZE, CELL_SIZE))
             pygame.draw.rect(surface, GRAY, (x*CELL_SIZE, y*CELL_SIZE, CELL_SIZE, CELL_SIZE), 1)
 
-# Draw entire window
-def draw_window(surface, grid, next_piece):
-    surface.fill(BLACK)
-    draw_grid(surface, grid)
-
-    # Next piece preview
+# Draw next piece preview
+def draw_next_piece(surface, next_piece):
     font = pygame.font.SysFont('comicsans', 20)
-    label = font.render("Next:",1,(255,255,255))
+    label = font.render("Next:",1,WHITE)
     surface.blit(label,(WIDTH+20,50))
+    pygame.draw.rect(surface, GRAY, (WIDTH+15,75,100,100),2)
     for i,row in enumerate(next_piece.shape):
         for j,val in enumerate(row):
             if val !=0:
                 pygame.draw.rect(surface,COLORS[list(SHAPES.values()).index(next_piece.shape)],
-                                 (WIDTH + 20 + j*CELL_SIZE, 80 + i*CELL_SIZE, CELL_SIZE, CELL_SIZE))
+                                 (WIDTH+20+j*CELL_SIZE,80+i*CELL_SIZE,CELL_SIZE,CELL_SIZE))
 
+# Draw score and level
+def draw_score(surface, score, level):
+    font = pygame.font.SysFont('comicsans', 30)
+    label = font.render(f"Score: {score}",1,WHITE)
+    surface.blit(label,(WIDTH+20,200))
+    level_label = font.render(f"Level: {level}",1,WHITE)
+    surface.blit(level_label,(WIDTH+20,240))
+
+# Draw entire window
+def draw_window(surface, grid, next_piece, score, level):
+    surface.fill(BLACK)
+    draw_grid(surface, grid)
+    draw_next_piece(surface, next_piece)
+    draw_score(surface, score, level)
     pygame.display.update()
+
+# Pause game
+def pause_game():
+    paused = True
+    font = pygame.font.SysFont('comicsans', 50)
+    screen = pygame.display.get_surface()
+    text = font.render("Paused",1,WHITE)
+    screen.blit(text,(WIDTH//2-text.get_width()//2, HEIGHT//2-text.get_height()//2))
+    pygame.display.update()
+    while paused:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                pygame.quit()
+                sys.exit()
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_p:
+                    paused = False
+
+# Adjust falling speed based on score
+def get_fall_speed(score):
+    return max(0.1, 0.5 - (score//50)*0.05)
+
+# Draw game over screen
+def draw_game_over(surface, score):
+    surface.fill(BLACK)
+    font = pygame.font.SysFont('comicsans', 60)
+    label = font.render("GAME OVER",1,WHITE)
+    surface.blit(label,(WIDTH//2-label.get_width()//2, HEIGHT//2-50))
+    score_label = pygame.font.SysFont('comicsans', 40).render(f"Score: {score}",1,WHITE)
+    surface.blit(score_label,(WIDTH//2-score_label.get_width()//2, HEIGHT//2+20))
+    pygame.display.update()
+    pygame.time.delay(3000)
 
 # Main game function
 def main():
@@ -145,6 +186,8 @@ def main():
     next_piece = get_shape()
     clock = pygame.time.Clock()
     fall_time = 0
+    score = 0
+    level = 1
     fall_speed = 0.5
 
     screen = pygame.display.set_mode((WIDTH+150, HEIGHT))
@@ -154,7 +197,10 @@ def main():
         grid = create_grid(locked_positions)
         fall_time += clock.get_rawtime()
         clock.tick(FPS)
+        fall_speed = get_fall_speed(score)
+        level = score//50 +1
 
+        # Piece falling
         if fall_time/1000 >= fall_speed:
             fall_time = 0
             current_piece.y +=1
@@ -162,6 +208,7 @@ def main():
                 current_piece.y -=1
                 change_piece = True
 
+        # Events
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 run=False
@@ -181,29 +228,35 @@ def main():
                 if event.key == pygame.K_UP:
                     current_piece.shape = rotate(current_piece.shape)
                     if not valid_space(current_piece, grid):
-                        current_piece.shape = rotate(rotate(rotate(current_piece.shape)))  # rotate back
+                        current_piece.shape = rotate(rotate(rotate(current_piece.shape)))
                 if event.key == pygame.K_SPACE:
                     while valid_space(current_piece, grid):
                         current_piece.y +=1
                     current_piece.y -=1
                     change_piece = True
+                if event.key == pygame.K_p:
+                    pause_game()
 
+        # Add piece to the grid
         shape_pos = convert_shape_format(current_piece)
         for x,y in shape_pos:
             if y>=0:
                 grid[y][x] = current_piece.color
 
+        # Lock piece and spawn new
         if change_piece:
             for pos in shape_pos:
                 locked_positions[pos] = current_piece.color
             current_piece = next_piece
             next_piece = get_shape()
-            change_piece=False
-            clear_rows(grid, locked_positions)
+            change_piece = False
+            cleared = clear_rows(grid, locked_positions)
+            score += cleared * 10
 
-        draw_window(screen, grid, next_piece)
+        draw_window(screen, grid, next_piece, score, level)
 
         if check_lost(locked_positions):
+            draw_game_over(screen, score)
             run=False
 
     pygame.quit()
